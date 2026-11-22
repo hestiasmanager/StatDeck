@@ -91,11 +91,15 @@ export function ChartDataDrawer({
       unit: unit.trim(),
       chartInsight: insight.trim() || undefined,
       type: chartType,
-      data: dataPoints.map((d) => ({
-        ...d,
-        value: typeof d.value === "number" ? d.value : parseFloat(String(d.value)) || 0,
-        secondaryValue: d.secondaryValue ? parseFloat(String(d.secondaryValue)) : undefined,
-      })),
+      data: dataPoints.map((d) => {
+        const parsed = typeof d.value === "number" ? d.value : parseFloat(String(d.value));
+        return {
+          ...d,
+          label: (d.label || "").trim() || "Item",
+          value: isNaN(parsed) ? 0 : parsed,
+          secondaryValue: d.secondaryValue ? parseFloat(String(d.secondaryValue)) : undefined,
+        };
+      }),
     };
 
     onUpdateChart(chartIndex, updated);
@@ -210,12 +214,12 @@ export function ChartDataDrawer({
                     </td>
                     <td className="py-1 px-2">
                       <input
-                        type="number"
-                        value={row.value}
-                        onChange={(e) =>
-                          handleRowChange(idx, "value", parseFloat(e.target.value) || 0)
-                        }
+                        type="text"
+                        inputMode="decimal"
+                        value={row.value ?? ""}
+                        onChange={(e) => handleRowChange(idx, "value", e.target.value)}
                         className="w-full px-2 py-1 text-xs rounded-md border border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-blue-500 bg-transparent focus:bg-white dark:focus:bg-slate-900 font-mono text-right font-bold"
+                        placeholder="0"
                       />
                     </td>
                     <td className="py-1 px-2">

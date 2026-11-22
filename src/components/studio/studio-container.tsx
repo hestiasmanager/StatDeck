@@ -378,6 +378,9 @@ function studioReducer(state: StudioState, action: StudioAction): StudioState {
       const newAst = JSON.parse(JSON.stringify(state.present)) as DeckAST;
       if (newAst.charts[chartIndex]) {
         newAst.charts[chartIndex] = chart;
+        if (chartIndex === 0 && chart.chartInsight) {
+          newAst.chartInsight = chart.chartInsight;
+        }
       }
       return {
         past: [...state.past, state.present],
@@ -681,9 +684,23 @@ export function StudioContainer({ initialAst }: StudioContainerProps) {
         };
       } else if (target.type === "chart") {
         const chart = liveAst.charts[target.chartIndex];
+        // Explicitly serialize the current live chartData array
+        // (including all user-edited values, newly added rows, labels, and units)
+        const liveChartData = (chart.data || []).map((d) => ({
+          label: d.label,
+          value: typeof d.value === "number" ? d.value : parseFloat(String(d.value)) || 0,
+          color: d.color,
+          sourceQuote: d.sourceQuote,
+          sourcePage: d.sourcePage,
+          sourceRow: d.sourceRow,
+        }));
+
         contentToRewrite = {
           ...chart,
-          chartInsight: chart.chartInsight || liveAst.chartInsight,
+          data: liveChartData,
+          chartData: liveChartData,
+          unit: chart.unit || "",
+          chartInsight: chart.chartInsight || liveAst.chartInsight || "",
         };
       } else if (target.type === "block") {
         contentToRewrite = {
@@ -712,7 +729,13 @@ export function StudioContainer({ initialAst }: StudioContainerProps) {
           if (rw.kpiNarrative) dispatch({ type: "UPDATE_TEXT", payload: { path: "kpiNarrative", value: rw.kpiNarrative } });
         } else if (target.type === "chart") {
           if (rw.title) dispatch({ type: "UPDATE_TEXT", payload: { path: `charts.${target.chartIndex}.title`, value: rw.title } });
-          if (rw.chartInsight) dispatch({ type: "UPDATE_TEXT", payload: { path: `charts.${target.chartIndex}.chartInsight`, value: rw.chartInsight } });
+          const newInsight = rw.chartInsight || rw.insight || rw.whatThisShows;
+          if (newInsight) {
+            dispatch({ type: "UPDATE_TEXT", payload: { path: `charts.${target.chartIndex}.chartInsight`, value: newInsight } });
+            if (target.chartIndex === 0) {
+              dispatch({ type: "UPDATE_TEXT", payload: { path: "chartInsight", value: newInsight } });
+            }
+          }
         }
       }
     } catch (e) {

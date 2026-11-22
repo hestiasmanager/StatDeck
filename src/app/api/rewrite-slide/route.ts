@@ -23,20 +23,47 @@ export async function POST(req: NextRequest) {
       executive: "Rephrase with authoritative, C-suite executive briefing tone. Use precise business terminology (EBITDA velocity, operational leverage, gross retention, margin resilience). Do NOT alter any numerical values or metrics.",
     }[action];
 
+    // Format chartData explicitly if slideType is chart
+    let chartSpecificInstructions = "";
+    const rawChartData = Array.isArray(content.chartData)
+      ? content.chartData
+      : Array.isArray(content.data)
+      ? content.data
+      : [];
+    const hasChartData = rawChartData.length > 0;
+
+    if (slideType === "chart" && hasChartData) {
+      const serializedData = (rawChartData as Array<{ label?: string; value?: unknown }>).map((p, idx) => {
+        const val = typeof p.value === "number" ? p.value : parseFloat(String(p.value)) || 0;
+        return `  ${idx + 1}. "${p.label || `Item ${idx + 1}`}": ${val}${content.unit || ""}`;
+      }).join("\n");
+
+      chartSpecificInstructions = `
+CRITICAL INSTRUCTION FOR CHART SLIDES:
+Base the rewritten 'chartInsight' ("WHAT THIS SHOWS" analytical insight callout) and 'title' STRICTLY and DIRECTLY on the live updated chartData below:
+${serializedData}
+
+Do NOT rely on or repeat stale previous 'chartInsight', outdated initial body text, or initial source quotes.
+Directly synthesize what this exact dataset shows: identify top leaders, bottom laggards, negative deltas/margins, percentage spreads, or newly added categories.
+`;
+    }
+
     const promptText = `
 You are the world-class executive presentation copywriter for StatDeck.
 TASK: Rewrite the text fields for this specific slide.
 ACTION: ${action.toUpperCase()} - ${actionInstructions}
 
 SLIDE TYPE: ${slideType}
+${chartSpecificInstructions}
 CURRENT SLIDE DATA:
 ${JSON.stringify(content, null, 2)}
 
 STRICT RULES:
 1. Maintain the exact same JSON keys and structure as the input.
 2. Only rewrite string text fields (e.g. title, subtitle, narrative, chartInsight, headline, detail, bullets, description).
-3. NEVER change, scale, or hallucinate numerical figures or metric values.
-4. Output ONLY valid JSON matching the exact shape of the input content.
+3. For charts, the rewritten 'chartInsight' MUST directly analyze and describe the live data points provided above (not stale prior insight).
+4. NEVER change, scale, or hallucinate numerical figures or metric values.
+5. Output ONLY valid JSON matching the exact shape of the input content.
 `;
 
     // Attempt Gemini or OpenRouter call
@@ -103,37 +130,60 @@ STRICT RULES:
 
     // Deterministic fallback if keys are offline
     const fallbackCopy = JSON.parse(JSON.stringify(content));
-    const hasData = Array.isArray(fallbackCopy.data) && fallbackCopy.data.length > 0;
-    const unit = fallbackCopy.unit || "";
-    let dataHighlight = "";
-    if (hasData) {
-      const topPoint = [...fallbackCopy.data].sort((a: any, b: any) => Math.abs(Number(b.value) || 0) - Math.abs(Number(a.value) || 0))[0];
-      if (topPoint) {
-        dataHighlight = ` Led by ${topPoint.label} (${topPoint.value}${unit}).`;
-      }
-    }
+    const fallbackData = Array.isArray(fallbackCopy.chartData)
+      ? fallbackCopy.chartData
+      : Array.isArray(fallbackCopy.data)
+      ? fallbackCopy.data
+      : [];
+    const hasData = fallbackData.length > 0;
+    const unit = typeof fallbackCopy.unit === "string" ? fallbackCopy.unit : "";
 
-    if (action === "shorten") {
-      if (typeof fallbackCopy.title === "string") {
-        fallbackCopy.title = fallbackCopy.title.split(":")[0];
+    if (slideType === "chart" && hasData) {
+      const points = (fallbackData as Array<{ label?: string; value?: unknown }>).map((p, idx) => ({
+        label: (p.label || `Item ${idx + 1}`).trim(),
+        value: typeof p.value === "number" ? p.value : parseFloat(String(p.value)) || 0,
+      }));
+      const sortedByVal = [...points].sort((a, b) => b.value - a.value);
+      const topPoint = sortedByVal[0];
+      const bottomPoint = sortedByVal[sortedByVal.length - 1];
+      const negatives = points.filter((p) => p.value < 0);
+
+      let insightSentence = "";
+      if (negatives.length > 0) {
+        const negSummaries = negatives.slice(0, 3).map((n) => `${n.label} (${n.value}${unit})`).join(", ");
+        insightSentence = `${topPoint.label} leads at ${topPoint.value}${unit}, while negative variance is concentrated in ${negSummaries}.`;
+      } else if (points.length >= 2) {
+        const delta = Math.round((topPoint.value - bottomPoint.value) * 10) / 10;
+        insightSentence = `${topPoint.label} leads at ${topPoint.value}${unit}, outperforming ${bottomPoint.label} (${bottomPoint.value}${unit}) by ${delta}${unit} across ${points.length} categories.`;
+      } else {
+        insightSentence = `${topPoint.label} stands at ${topPoint.value}${unit}.`;
       }
-      if (typeof fallbackCopy.chartInsight === "string") {
-        fallbackCopy.chartInsight = (fallbackCopy.chartInsight.slice(0, 80) + "...").trim();
-      } else if (hasData) {
-        fallbackCopy.chartInsight = `Top segment:${dataHighlight}`;
+
+      if (action === "shorten") {
+        if (typeof fallbackCopy.title === "string") fallbackCopy.title = fallbackCopy.title.split(":")[0];
+        fallbackCopy.chartInsight = insightSentence;
+      } else if (action === "detail") {
+        fallbackCopy.chartInsight = `${insightSentence} Detailed distribution across ${points.length} data points reveals distinct performance tiers.`;
+      } else if (action === "executive") {
+        if (typeof fallbackCopy.title === "string" && !fallbackCopy.title.includes("Strategic") && !fallbackCopy.title.includes("Executive")) {
+          fallbackCopy.title = `Strategic Breakdown: ${fallbackCopy.title}`;
+        }
+        fallbackCopy.chartInsight = `Executive audit confirms: ${insightSentence}`;
       }
-    } else if (action === "detail") {
-      if (typeof fallbackCopy.chartInsight === "string" && fallbackCopy.chartInsight.trim()) {
-        fallbackCopy.chartInsight = `${fallbackCopy.chartInsight.trim()}${dataHighlight ? ` Expanded: ${dataHighlight}` : ""}`;
-      } else if (hasData) {
-        fallbackCopy.chartInsight = `Detailed breakdown across ${fallbackCopy.data.length} data points.${dataHighlight}`;
-      }
-    } else if (action === "executive") {
-      if (typeof fallbackCopy.title === "string" && !fallbackCopy.title.includes("Strategic")) {
-        fallbackCopy.title = `Executive Overview: ${fallbackCopy.title}`;
-      }
-      if (hasData) {
-        fallbackCopy.chartInsight = `Strategic operational distribution across ${fallbackCopy.data.length} data points.${dataHighlight}`;
+    } else {
+      if (action === "shorten") {
+        if (typeof fallbackCopy.title === "string") fallbackCopy.title = fallbackCopy.title.split(":")[0];
+        if (typeof fallbackCopy.chartInsight === "string") {
+          fallbackCopy.chartInsight = (fallbackCopy.chartInsight.slice(0, 80) + "...").trim();
+        }
+      } else if (action === "detail") {
+        if (typeof fallbackCopy.chartInsight === "string" && fallbackCopy.chartInsight.trim()) {
+          fallbackCopy.chartInsight = `${fallbackCopy.chartInsight.trim()} Expanded analytical detail verified.`;
+        }
+      } else if (action === "executive") {
+        if (typeof fallbackCopy.title === "string" && !fallbackCopy.title.includes("Strategic")) {
+          fallbackCopy.title = `Executive Overview: ${fallbackCopy.title}`;
+        }
       }
     }
 
