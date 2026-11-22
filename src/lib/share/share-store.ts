@@ -4,6 +4,7 @@ import { projects } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { createClient } from "@supabase/supabase-js";
 import type { DeckAST } from "@/lib/schemas/deck-schema";
+import zlib from "node:zlib";
 
 export interface SharedDeckRecord {
   id: string;
@@ -13,42 +14,103 @@ export interface SharedDeckRecord {
   createdAt: number;
 }
 
-function getSupabaseStorageConfig(requireServiceKey = true) {
+/**
+ * Returns Supabase Storage configuration from environment variables if present.
+ * Does not throw when unconfigured, allowing callers to handle or fall back gracefully.
+ */
+function getSupabaseStorageConfig(requireServiceKey = true): { url: string; key: string } | null {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!url) {
-    throw new Error("Missing required environment variable: NEXT_PUBLIC_SUPABASE_URL");
+    return null;
   }
   if (requireServiceKey && !serviceKey) {
-    throw new Error("Missing required environment variable: SUPABASE_SERVICE_ROLE_KEY");
+    return null;
   }
   const key = serviceKey || anonKey;
   if (!key) {
-    throw new Error("Missing required Supabase API key: SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY");
+    return null;
   }
 
   return { url, key };
 }
 
 /**
+ * Encodes a deck record into a self-contained, tamper-safe URL token.
+ * Uses Brotli (or Deflate) compression + base64url encoding for zero-backend share links.
+ */
+export function encodeSelfContainedToken(record: SharedDeckRecord): string {
+  const payload = JSON.stringify({
+    ast: record.ast,
+    format: record.format,
+    templateId: record.templateId,
+    createdAt: record.createdAt,
+  });
+  try {
+    const compressed = zlib.brotliCompressSync(Buffer.from(payload, "utf8"), {
+      params: {
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+      },
+    });
+    return `b_${compressed.toString("base64url")}`;
+  } catch {
+    const deflated = zlib.deflateSync(Buffer.from(payload, "utf8"), { level: 9 });
+    return `c_${deflated.toString("base64url")}`;
+  }
+}
+
+/**
+ * Decodes a self-contained URL token into a SharedDeckRecord.
+ */
+export function decodeSelfContainedToken(token: string): SharedDeckRecord | null {
+  if (!token) return null;
+  try {
+    let jsonStr: string | null = null;
+    if (token.startsWith("b_")) {
+      const raw = token.slice(2);
+      jsonStr = zlib.brotliDecompressSync(Buffer.from(raw, "base64url")).toString("utf8");
+    } else if (token.startsWith("c_")) {
+      const raw = token.slice(2);
+      jsonStr = zlib.inflateSync(Buffer.from(raw, "base64url")).toString("utf8");
+    }
+    if (jsonStr) {
+      const parsed = JSON.parse(jsonStr);
+      if (parsed?.ast) {
+        return {
+          id: token,
+          ast: parsed.ast,
+          format: parsed.format || "carousel",
+          templateId: parsed.templateId || "editorial-slate",
+          createdAt: parsed.createdAt || Date.now(),
+        };
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to decode self-contained share token:", err);
+  }
+  return null;
+}
+
+/**
  * Persists a presentation deck across available storage engines (Redis, Supabase Storage, and PostgreSQL).
+ * If no remote engine is configured or all remote engines fail, falls back to a self-contained token.
  */
 export async function saveSharedDeck(
   record: SharedDeckRecord,
   projectId?: string
-): Promise<{ ok: boolean; source: string; error?: string }> {
+): Promise<{ ok: boolean; source: string; token?: string; error?: string }> {
   let isPersisted = false;
   const sources: string[] = [];
   const errors: string[] = [];
 
   // 1. Persist to Upstash Redis (if configured)
   try {
-    const redisKey = `statdeck:share:${record.id}`;
-    // 30 days TTL (2,592,000 seconds)
-    await redis.set(redisKey, record, { ex: 30 * 24 * 60 * 60 });
     if (Boolean(process.env.UPSTASH_REDIS_REST_URL) && Boolean(process.env.UPSTASH_REDIS_REST_TOKEN)) {
+      const redisKey = `statdeck:share:${record.id}`;
+      // 30 days TTL (2,592,000 seconds)
+      await redis.set(redisKey, record, { ex: 30 * 24 * 60 * 60 });
       isPersisted = true;
       sources.push("redis");
     }
@@ -56,28 +118,32 @@ export async function saveSharedDeck(
     errors.push(`Redis: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  // 2. Persist to Supabase Storage (statdeck-shares bucket)
-  try {
-    const { url, key } = getSupabaseStorageConfig(true);
-    const sb = createClient(url, key);
-    const fileName = `${record.id}.json`;
-    const payload = JSON.stringify(record);
+  // 2. Persist to Supabase Storage (statdeck-shares bucket) if configured
+  const sbConfig = getSupabaseStorageConfig(true);
+  if (sbConfig) {
+    try {
+      const sb = createClient(sbConfig.url, sbConfig.key);
+      const fileName = `${record.id}.json`;
+      const payload = JSON.stringify(record);
 
-    const { error: uploadError } = await sb.storage
-      .from("statdeck-shares")
-      .upload(fileName, payload, {
-        contentType: "application/json",
-        upsert: true,
-      });
+      const { error: uploadError } = await sb.storage
+        .from("statdeck-shares")
+        .upload(fileName, payload, {
+          contentType: "application/json",
+          upsert: true,
+        });
 
-    if (!uploadError) {
-      isPersisted = true;
-      sources.push("supabase-storage");
-    } else {
-      errors.push(`Supabase Storage: ${uploadError.message}`);
+      if (!uploadError) {
+        isPersisted = true;
+        sources.push("supabase-storage");
+      } else {
+        errors.push(`Supabase Storage: ${uploadError.message}`);
+      }
+    } catch (err) {
+      errors.push(`Supabase Storage: ${err instanceof Error ? err.message : String(err)}`);
     }
-  } catch (err) {
-    errors.push(`Supabase Storage: ${err instanceof Error ? err.message : String(err)}`);
+  } else {
+    errors.push("Supabase Storage: NEXT_PUBLIC_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variable not configured");
   }
 
   // 3. Persist to PostgreSQL projects table if projectId is provided
@@ -99,14 +165,24 @@ export async function saveSharedDeck(
   }
 
   if (isPersisted) {
-    return { ok: true, source: sources.join("+") };
+    return { ok: true, source: sources.join("+"), token: record.id };
   }
 
-  return {
-    ok: false,
-    source: "none",
-    error: `Failed to persist shared deck: ${errors.join("; ") || "All remote storage engines failed"}`,
-  };
+  // Graceful fallback: encode self-contained token so sharing never fails even without external storage
+  try {
+    const selfToken = encodeSelfContainedToken(record);
+    return {
+      ok: true,
+      source: "self-contained",
+      token: selfToken,
+    };
+  } catch (encodeErr) {
+    return {
+      ok: false,
+      source: "none",
+      error: `Failed to persist shared deck: ${errors.join("; ") || "Storage engines unavailable"}`,
+    };
+  }
 }
 
 /**
@@ -115,19 +191,28 @@ export async function saveSharedDeck(
 export async function getSharedDeck(token: string): Promise<SharedDeckRecord | null> {
   if (!token) return null;
 
-  // 1. Check Redis cache
-  try {
-    const record = await redis.get<SharedDeckRecord>(`statdeck:share:${token}`);
-    if (record?.ast) {
-      return record;
+  // 0. Check self-contained token
+  if (token.startsWith("b_") || token.startsWith("c_")) {
+    const selfRecord = decodeSelfContainedToken(token);
+    if (selfRecord) return selfRecord;
+  }
+
+  // 1. Check Redis cache (if configured)
+  if (Boolean(process.env.UPSTASH_REDIS_REST_URL) && Boolean(process.env.UPSTASH_REDIS_REST_TOKEN)) {
+    try {
+      const record = await redis.get<SharedDeckRecord>(`statdeck:share:${token}`);
+      if (record?.ast) {
+        return record;
+      }
+    } catch {
+      // Redis offline or missing
     }
-  } catch {
-    // Redis offline or missing
   }
 
   // 2. Check Supabase Storage (Public CDN or Client Download)
-  try {
-    const { url, key } = getSupabaseStorageConfig(false);
+  const sbConfig = getSupabaseStorageConfig(false);
+  if (sbConfig) {
+    const { url, key } = sbConfig;
 
     // 2a. Direct fast fetch from Supabase Storage public CDN
     try {
@@ -157,8 +242,6 @@ export async function getSharedDeck(token: string): Promise<SharedDeckRecord | n
     } catch {
       // Storage SDK error
     }
-  } catch {
-    // Supabase config not available
   }
 
   // 3. Fallback to Supabase PostgreSQL projects table

@@ -105,11 +105,12 @@ export async function POST(req: NextRequest) {
         : "stat-deck.vercel.app");
 
     const protocol = hostHeader.includes("localhost") ? "http" : "https";
-    const shareUrl = `${protocol}://${hostHeader}/s/${token}`;
+    const finalToken = persistResult.token || token;
+    const shareUrl = `${protocol}://${hostHeader}/s/${finalToken}`;
 
     return NextResponse.json({
       ok: true,
-      token,
+      token: finalToken,
       shareUrl,
       source: persistResult.source,
     });
