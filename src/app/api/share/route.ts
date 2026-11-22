@@ -2,11 +2,33 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { DeckSchema, normalizeExtractionDeck, type DeckAST } from "@/lib/schemas/deck-schema";
 import { saveSharedDeck, getSharedDeck, SharedDeckRecord } from "@/lib/share/share-store";
+import { checkRateLimit } from "@/lib/cache/rate-limit";
 
 export type { SharedDeckRecord };
 
 export async function POST(req: NextRequest) {
   try {
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip") ||
+      "127.0.0.1";
+
+    const rateLimitCheck = await checkRateLimit(`rate:share:${ip}`, 30, 600000);
+    if (!rateLimitCheck.success) {
+      return NextResponse.json(
+        {
+          error: "Rate limit exceeded. Please wait a few minutes before creating more share links.",
+          reset: rateLimitCheck.reset,
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(Math.ceil((rateLimitCheck.reset - Date.now()) / 1000)),
+          },
+        }
+      );
+    }
+
     const body = await req.json();
     const { ast, format = "carousel", templateId, projectId } = body;
 
@@ -102,6 +124,19 @@ export async function POST(req: NextRequest) {
 
 export async function GET(req: NextRequest) {
   try {
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip") ||
+      "127.0.0.1";
+
+    const rateLimitCheck = await checkRateLimit(`rate:share:get:${ip}`, 100, 60000);
+    if (!rateLimitCheck.success) {
+      return NextResponse.json(
+        { error: "Too many share fetch requests. Please slow down." },
+        { status: 429 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const token = searchParams.get("token");
 

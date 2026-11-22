@@ -14,13 +14,12 @@ export const pool =
   new Pool({
     connectionString:
       connectionString || "postgresql://postgres:postgres@localhost:5432/statdeck",
-    max: 10,
+    max: 3,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000,
   });
 
-if (process.env.NODE_ENV !== "production") {
-  globalForDb.pool = pool;
-}
+// Cache pool in production as well as development to prevent serverless connection exhaustion
+globalForDb.pool = pool;
 
 export const db = drizzle(pool, { schema });

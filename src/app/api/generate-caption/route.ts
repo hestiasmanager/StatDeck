@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { checkRateLimit } from "@/lib/cache/rate-limit";
 
 const RequestSchema = z.object({
   deckTitle: z.string().min(2),
@@ -21,6 +22,27 @@ const RequestSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    const ip =
+      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+      req.headers.get("x-real-ip") ||
+      "127.0.0.1";
+
+    const rateLimitCheck = await checkRateLimit(`rate:caption:${ip}`, 20, 600000);
+    if (!rateLimitCheck.success) {
+      return NextResponse.json(
+        {
+          error: "Rate limit exceeded. Please wait a few minutes before generating more captions.",
+          reset: rateLimitCheck.reset,
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(Math.ceil((rateLimitCheck.reset - Date.now()) / 1000)),
+          },
+        }
+      );
+    }
+
     const json = await req.json();
     const parsed = RequestSchema.safeParse(json);
     if (!parsed.success) {

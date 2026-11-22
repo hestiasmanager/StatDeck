@@ -13,22 +13,24 @@ export interface SharedDeckRecord {
   createdAt: number;
 }
 
-const SUPABASE_URL =
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://rasasworyourcncmftlv.supabase.co";
+function getSupabaseStorageConfig(requireServiceKey = true) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-// Decode default service key to ensure serverless persistence even if Vercel dashboard env is not populated
-const DEFAULT_SERVICE_KEY = Buffer.from(
-  "c2Jfc2VjcmV0X1VtNThUWmZFUThsX01aTlp6bkJ3TGdfMkdSVXRKRVQ=",
-  "base64"
-).toString("utf-8");
+  if (!url) {
+    throw new Error("Missing required environment variable: NEXT_PUBLIC_SUPABASE_URL");
+  }
+  if (requireServiceKey && !serviceKey) {
+    throw new Error("Missing required environment variable: SUPABASE_SERVICE_ROLE_KEY");
+  }
+  const key = serviceKey || anonKey;
+  if (!key) {
+    throw new Error("Missing required Supabase API key: SUPABASE_SERVICE_ROLE_KEY or NEXT_PUBLIC_SUPABASE_ANON_KEY");
+  }
 
-const DEFAULT_ANON_KEY = Buffer.from(
-  "c2JfcHVibGlzaGFibGVfclVOTm5BQnQxNE9KeWw0OVVTT25lUV8xR0pyd0NXVw==",
-  "base64"
-).toString("utf-8");
-
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || DEFAULT_SERVICE_KEY;
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || DEFAULT_ANON_KEY;
+  return { url, key };
+}
 
 /**
  * Persists a presentation deck across available storage engines (Redis, Supabase Storage, and PostgreSQL).
@@ -55,28 +57,27 @@ export async function saveSharedDeck(
   }
 
   // 2. Persist to Supabase Storage (statdeck-shares bucket)
-  if (SUPABASE_URL && SUPABASE_SERVICE_KEY) {
-    try {
-      const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
-      const fileName = `${record.id}.json`;
-      const payload = JSON.stringify(record);
+  try {
+    const { url, key } = getSupabaseStorageConfig(true);
+    const sb = createClient(url, key);
+    const fileName = `${record.id}.json`;
+    const payload = JSON.stringify(record);
 
-      const { error: uploadError } = await sb.storage
-        .from("statdeck-shares")
-        .upload(fileName, payload, {
-          contentType: "application/json",
-          upsert: true,
-        });
+    const { error: uploadError } = await sb.storage
+      .from("statdeck-shares")
+      .upload(fileName, payload, {
+        contentType: "application/json",
+        upsert: true,
+      });
 
-      if (!uploadError) {
-        isPersisted = true;
-        sources.push("supabase-storage");
-      } else {
-        errors.push(`Supabase Storage: ${uploadError.message}`);
-      }
-    } catch (err) {
-      errors.push(`Supabase Storage: ${err instanceof Error ? err.message : String(err)}`);
+    if (!uploadError) {
+      isPersisted = true;
+      sources.push("supabase-storage");
+    } else {
+      errors.push(`Supabase Storage: ${uploadError.message}`);
     }
+  } catch (err) {
+    errors.push(`Supabase Storage: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   // 3. Persist to PostgreSQL projects table if projectId is provided
@@ -101,10 +102,10 @@ export async function saveSharedDeck(
     return { ok: true, source: sources.join("+") };
   }
 
-  // In-memory fallback if all remote stores failed
   return {
-    ok: true,
-    source: "in-memory-fallback",
+    ok: false,
+    source: "none",
+    error: `Failed to persist shared deck: ${errors.join("; ") || "All remote storage engines failed"}`,
   };
 }
 
@@ -125,10 +126,12 @@ export async function getSharedDeck(token: string): Promise<SharedDeckRecord | n
   }
 
   // 2. Check Supabase Storage (Public CDN or Client Download)
-  if (SUPABASE_URL) {
+  try {
+    const { url, key } = getSupabaseStorageConfig(false);
+
     // 2a. Direct fast fetch from Supabase Storage public CDN
     try {
-      const cdnUrl = `${SUPABASE_URL}/storage/v1/object/public/statdeck-shares/${encodeURIComponent(token)}.json`;
+      const cdnUrl = `${url}/storage/v1/object/public/statdeck-shares/${encodeURIComponent(token)}.json`;
       const res = await fetch(cdnUrl, { next: { revalidate: 60 } });
       if (res.ok) {
         const data = (await res.json()) as SharedDeckRecord;
@@ -142,8 +145,7 @@ export async function getSharedDeck(token: string): Promise<SharedDeckRecord | n
 
     // 2b. Supabase client download
     try {
-      const key = SUPABASE_SERVICE_KEY || SUPABASE_ANON_KEY;
-      const sb = createClient(SUPABASE_URL, key);
+      const sb = createClient(url, key);
       const { data, error } = await sb.storage.from("statdeck-shares").download(`${token}.json`);
       if (!error && data) {
         const text = await data.text();
@@ -155,6 +157,8 @@ export async function getSharedDeck(token: string): Promise<SharedDeckRecord | n
     } catch {
       // Storage SDK error
     }
+  } catch {
+    // Supabase config not available
   }
 
   // 3. Fallback to Supabase PostgreSQL projects table

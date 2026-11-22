@@ -1,5 +1,6 @@
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
+import { validateSsrfSafeUrl } from "@/lib/security/ssrf";
 
 export interface CleanArticleResult {
   title: string;
@@ -167,20 +168,11 @@ async function fetchJinaFallback(url: string, parsedUrl: URL): Promise<CleanArti
  * Automatically falls back to r.jina.ai on HTTP 403/401/429 blocks.
  */
 export async function extractCleanArticleFromUrl(url: string): Promise<CleanArticleResult> {
-  let parsedUrl: URL;
-  try {
-    parsedUrl = new URL(url);
-  } catch {
-    throw new UrlInvalidError("Invalid URL format. Please provide a well-formed URL (e.g. https://example.com/article).");
+  const ssrfCheck = validateSsrfSafeUrl(url);
+  if (!ssrfCheck.valid || !ssrfCheck.parsedUrl) {
+    throw new UrlInvalidError(ssrfCheck.error || "Invalid URL format or restricted address.");
   }
-
-  if (!["http:", "https:"].includes(parsedUrl.protocol)) {
-    throw new UrlInvalidError("Invalid URL format. Only HTTP and HTTPS protocols are supported.");
-  }
-
-  if (!parsedUrl.hostname || !parsedUrl.hostname.includes(".")) {
-    throw new UrlInvalidError("Invalid URL format. The domain name is missing or incomplete.");
-  }
+  const parsedUrl = ssrfCheck.parsedUrl;
 
   let response: Response;
   try {

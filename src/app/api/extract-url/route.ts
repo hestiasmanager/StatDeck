@@ -9,6 +9,7 @@ import {
   isDnsOrUnreachableError,
 } from "@/lib/parsers/url-readability";
 import { checkRateLimit } from "@/lib/cache/rate-limit";
+import { validateSsrfSafeUrl } from "@/lib/security/ssrf";
 
 const BOT_WALL_ERROR_MESSAGE =
   "This website blocks automated reading (403/429 anti-bot protection). Please copy and paste the article text into the Notes tab instead.";
@@ -38,30 +39,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Server-side URL syntax validation first
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(rawUrl);
-    } catch {
+    // Server-side URL validation & SSRF protection
+    const ssrfCheck = validateSsrfSafeUrl(rawUrl);
+    if (!ssrfCheck.valid || !ssrfCheck.parsedUrl) {
       return NextResponse.json(
-        { error: "Invalid URL format: Please enter a well-formed URL (e.g. https://example.com/article)." },
+        { error: ssrfCheck.error || "Invalid URL format: Please enter a well-formed public URL." },
         { status: 400 }
       );
     }
-
-    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-      return NextResponse.json(
-        { error: "Invalid URL format: Only http:// and https:// protocols are supported." },
-        { status: 400 }
-      );
-    }
-
-    if (!parsedUrl.hostname || !parsedUrl.hostname.includes(".")) {
-      return NextResponse.json(
-        { error: "Invalid URL format: The domain name is missing or incomplete." },
-        { status: 400 }
-      );
-    }
+    const parsedUrl = ssrfCheck.parsedUrl;
 
     const article = await extractCleanArticleFromUrl(parsedUrl.toString());
 

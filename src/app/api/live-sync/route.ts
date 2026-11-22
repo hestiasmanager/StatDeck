@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeGoogleSheetsUrl } from "@/lib/parsers/live-sync";
+import { validateSsrfSafeUrl } from "@/lib/security/ssrf";
 
 export async function GET(req: NextRequest) {
   try {
@@ -8,7 +9,25 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Query param 'url' is required." }, { status: 400 });
     }
 
+    // SSRF Validation for the input URL
+    const inputCheck = validateSsrfSafeUrl(url);
+    if (!inputCheck.valid || !inputCheck.parsedUrl) {
+      return NextResponse.json(
+        { error: inputCheck.error || "Invalid or restricted URL." },
+        { status: 400 }
+      );
+    }
+
     const exportUrl = normalizeGoogleSheetsUrl(url);
+
+    // SSRF Validation for the resolved/normalized export URL
+    const exportCheck = validateSsrfSafeUrl(exportUrl);
+    if (!exportCheck.valid || !exportCheck.parsedUrl) {
+      return NextResponse.json(
+        { error: exportCheck.error || "Invalid or restricted export URL." },
+        { status: 400 }
+      );
+    }
 
     const response = await fetch(exportUrl, {
       headers: {
