@@ -103,16 +103,37 @@ STRICT RULES:
 
     // Deterministic fallback if keys are offline
     const fallbackCopy = JSON.parse(JSON.stringify(content));
+    const hasData = Array.isArray(fallbackCopy.data) && fallbackCopy.data.length > 0;
+    const unit = fallbackCopy.unit || "";
+    let dataHighlight = "";
+    if (hasData) {
+      const topPoint = [...fallbackCopy.data].sort((a: any, b: any) => Math.abs(Number(b.value) || 0) - Math.abs(Number(a.value) || 0))[0];
+      if (topPoint) {
+        dataHighlight = ` Led by ${topPoint.label} (${topPoint.value}${unit}).`;
+      }
+    }
+
     if (action === "shorten") {
       if (typeof fallbackCopy.title === "string") {
         fallbackCopy.title = fallbackCopy.title.split(":")[0];
       }
       if (typeof fallbackCopy.chartInsight === "string") {
-        fallbackCopy.chartInsight = fallbackCopy.chartInsight.slice(0, 80) + "...";
+        fallbackCopy.chartInsight = (fallbackCopy.chartInsight.slice(0, 80) + "...").trim();
+      } else if (hasData) {
+        fallbackCopy.chartInsight = `Top segment:${dataHighlight}`;
+      }
+    } else if (action === "detail") {
+      if (typeof fallbackCopy.chartInsight === "string" && fallbackCopy.chartInsight.trim()) {
+        fallbackCopy.chartInsight = `${fallbackCopy.chartInsight.trim()}${dataHighlight ? ` Expanded: ${dataHighlight}` : ""}`;
+      } else if (hasData) {
+        fallbackCopy.chartInsight = `Detailed breakdown across ${fallbackCopy.data.length} data points.${dataHighlight}`;
       }
     } else if (action === "executive") {
       if (typeof fallbackCopy.title === "string" && !fallbackCopy.title.includes("Strategic")) {
         fallbackCopy.title = `Executive Overview: ${fallbackCopy.title}`;
+      }
+      if (hasData) {
+        fallbackCopy.chartInsight = `Strategic operational distribution across ${fallbackCopy.data.length} data points.${dataHighlight}`;
       }
     }
 

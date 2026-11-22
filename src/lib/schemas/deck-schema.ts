@@ -7,14 +7,15 @@ export const ChartTypeSchema = z.enum([
   "bar",
   "horizontal_bar",
   "donut",
+  "pie",
   "line",
   "area",
 ]);
 
 export const ChartDataPointSchema = z.object({
   label: z.string().describe("Short label for category or time interval"),
-  value: z.number().describe("Numerical value"),
-  secondaryValue: z.number().optional().describe("Optional comparison/baseline value"),
+  value: z.coerce.number().describe("Numerical value"),
+  secondaryValue: z.coerce.number().optional().describe("Optional comparison/baseline value"),
   color: z.string().optional().describe("Optional custom hex override"),
   sourceQuote: z.string().optional().describe("Verbatim excerpt or audit quote for this data point"),
   sourcePage: z.union([z.string(), z.number()]).optional().describe("Page number or document section reference"),
@@ -22,88 +23,88 @@ export const ChartDataPointSchema = z.object({
 });
 
 export const ChartBlockSchema = z.object({
-  id: z.string(),
+  id: z.string().default("chart"),
   type: ChartTypeSchema,
-  title: z.string().max(80).describe("Chart headline or takeaway"),
-  unit: z.string().default("").describe("Unit label, e.g. '$M', '%', 'users'"),
+  title: z.string().max(500).default("Chart").describe("Chart headline or takeaway"),
+  unit: z.string().optional().default("").describe("Unit label, e.g. '$M', '%', 'users'"),
   xAxisLabel: z.string().optional(),
   yAxisLabel: z.string().optional(),
-  data: z.array(ChartDataPointSchema).min(2).max(12),
+  data: z.array(ChartDataPointSchema).min(1),
   chartInsight: z.string().optional().describe("1-2 sentence 'What This Shows' analytical insight"),
 });
 
 export const KpiCardSchema = z.object({
-  id: z.string(),
-  value: z.string().max(20).describe("Bold formatted figure, e.g. '$42.8M', '+184%'"),
-  label: z.string().max(40).describe("Descriptive metric name"),
-  delta: z.string().max(25).optional().describe("e.g. '+38% YoY', '-4.2% MoM'"),
+  id: z.string().default("kpi"),
+  value: z.string().max(100).describe("Bold formatted figure, e.g. '$42.8M', '+184%'"),
+  label: z.string().max(200).describe("Descriptive metric name"),
+  delta: z.string().max(100).optional().describe("e.g. '+38% YoY', '-4.2% MoM'"),
   deltaType: z.enum(["positive", "negative", "neutral"]).default("neutral"),
-  description: z.string().max(100).optional().describe("One sentence micro-context"),
+  description: z.string().max(500).optional().describe("One sentence micro-context"),
   sourceQuote: z.string().optional().describe("Verbatim excerpt or audit quote for this metric"),
   sourcePage: z.union([z.string(), z.number()]).optional().describe("Page number or document section reference"),
   sourceRow: z.union([z.string(), z.number()]).optional().describe("CSV or spreadsheet row number reference"),
 });
 
 export const ProcessStepSchema = z.object({
-  step: z.number().int().min(1),
-  title: z.string().max(60),
-  description: z.string().max(160),
+  step: z.number().int(),
+  title: z.string().max(300),
+  description: z.string().max(1000),
 });
 
 export const ComparisonRowSchema = z.object({
-  cells: z.array(z.string().max(120)).describe("Flat 1-to-1 array of cell values matching headers"),
-  feature: z.string().max(80).optional(),
-  colA: z.string().max(120).optional(),
-  colB: z.string().max(120).optional(),
-  values: z.array(z.string().max(120)).optional(),
+  cells: z.array(z.string().max(1000)).describe("Flat 1-to-1 array of cell values matching headers"),
+  feature: z.string().max(500).optional(),
+  colA: z.string().max(1000).optional(),
+  colB: z.string().max(1000).optional(),
+  values: z.array(z.string().max(1000)).optional(),
 });
 
 export const BlockSchema = z.discriminatedUnion("type", [
   z.object({
-    id: z.string(),
+    id: z.string().default("block"),
     type: z.literal("numbered_steps"),
-    title: z.string().max(80).optional(),
-    steps: z.array(ProcessStepSchema).min(2).max(5),
+    title: z.string().max(500).optional(),
+    steps: z.array(ProcessStepSchema).min(1),
   }),
   z.object({
-    id: z.string(),
+    id: z.string().default("block"),
     type: z.literal("comparison_table"),
-    title: z.string().max(80).optional(),
-    headers: z.array(z.string().max(80)).min(2),
-    rows: z.array(ComparisonRowSchema).min(2).max(10),
+    title: z.string().max(500).optional(),
+    headers: z.array(z.string().max(500)).min(1),
+    rows: z.array(ComparisonRowSchema).min(1),
   }),
   z.object({
-    id: z.string(),
+    id: z.string().default("block"),
     type: z.literal("pros_cons"),
-    title: z.string().max(80).optional(),
-    pros: z.array(z.string().max(120)).min(1).max(5),
-    cons: z.array(z.string().max(120)).min(1).max(5),
+    title: z.string().max(500).optional(),
+    pros: z.array(z.string().max(1000)).min(1),
+    cons: z.array(z.string().max(1000)).min(1),
   }),
   z.object({
-    id: z.string(),
+    id: z.string().default("block"),
     type: z.literal("callout_quote"),
-    quote: z.string().max(240),
-    author: z.string().max(60),
-    role: z.string().max(80).optional(),
+    quote: z.string().max(2000),
+    author: z.string().max(300),
+    role: z.string().max(300).optional(),
   }),
   z.object({
-    id: z.string(),
+    id: z.string().default("block"),
     type: z.literal("key_takeaways"),
-    title: z.string().max(80).optional(),
+    title: z.string().max(500).optional(),
     bullets: z.array(
       z.object({
-        headline: z.string().max(50),
-        detail: z.string().max(140),
+        headline: z.string().max(500),
+        detail: z.string().max(2000),
       })
-    ).min(2).max(5),
+    ).min(1),
   }),
 ]);
 
 export const DeckMetaSchema = z.object({
-  title: z.string().min(3).max(120).describe("Punchy editorial headline"),
-  subtitle: z.string().max(200).describe("Contextual subtitle or thesis statement"),
-  category: z.string().max(35).optional().describe("Topic badge e.g. 'Fintech', 'SaaS Metrics'"),
-  sourceCitations: z.array(z.string().max(100)).max(4).default([]).describe("Data sources cited"),
+  title: z.string().min(3).max(500).describe("Punchy editorial headline"),
+  subtitle: z.string().max(2000).optional().default("").describe("Contextual subtitle or thesis statement"),
+  category: z.string().max(100).optional().describe("Topic badge e.g. 'Fintech', 'SaaS Metrics'"),
+  sourceCitations: z.array(z.string().max(500)).default([]).describe("Data sources cited"),
   readTime: z.string().optional().describe("e.g. '2 min read'"),
   date: z
     .string()
@@ -112,7 +113,7 @@ export const DeckMetaSchema = z.object({
       "Publication or analysis date strictly from source. Leave blank or omit if no explicit year or date appears in the input - do NOT invent placeholder dates like '2023-Q3'"
     ),
   executiveSummary: z.string().optional(),
-  coverHighlights: z.array(z.string()).max(3).optional(),
+  coverHighlights: z.array(z.string().max(500)).optional(),
   kpiNarrative: z.string().optional(),
   chartInsight: z.string().optional(),
 });
@@ -120,28 +121,27 @@ export const DeckMetaSchema = z.object({
 export const OutputFormatSchema = z.enum(["infographic", "carousel", "presentation"]);
 
 export const DeckSchema = z.object({
-  id: z.string().uuid().optional(),
+  id: z.string().optional(),
   meta: DeckMetaSchema,
   executiveSummary: z
     .string()
     .default("")
     .describe("1-2 sentence executive briefing or narrative overview of the deck rendered on Slide 1"),
   coverHighlights: z
-    .array(z.string().max(100))
-    .max(3)
+    .array(z.string().max(500))
     .default([])
     .describe("Up to 3 high-impact takeaway bullet points for Slide 1 (Cover)"),
-  kpis: z.array(KpiCardSchema).min(0).max(4).default([]).describe("0 to 4 core high-impact metrics"),
+  kpis: z.array(KpiCardSchema).default([]).describe("0 to 4 core high-impact metrics"),
   kpiNarrative: z
     .string()
     .default("")
     .describe("1-2 sentence analytical narrative explaining the KPI performance directly below the cards on Slide 2"),
-  charts: z.array(ChartBlockSchema).max(6).describe("0 to 6 primary data charts"),
+  charts: z.array(ChartBlockSchema).default([]).describe("0 to 6 primary data charts"),
   chartInsight: z
     .string()
     .default("")
     .describe("1-2 sentence 'What This Shows' callout strip directly below the chart on Slide 3"),
-  blocks: z.array(BlockSchema).max(10).describe("Structured process, comparison, or takeaway blocks"),
+  blocks: z.array(BlockSchema).default([]).describe("Structured process, comparison, or takeaway blocks"),
   templateId: z.string().default("clean-bento"),
   format: OutputFormatSchema.default("carousel"),
   brandKitId: z.string().optional(),
@@ -268,22 +268,22 @@ export function normalizeExtractionDeck(
     (typeof rawMetaAny.title === "string" && rawMetaAny.title.trim()) ||
     (typeof rawAny.title === "string" && rawAny.title.trim()) ||
     "Executive Visual Summary";
-  const title = (rawTitle.length >= 3 ? rawTitle : `${rawTitle} Deck`).slice(0, 120);
+  const title = (rawTitle.length >= 3 ? rawTitle : `${rawTitle} Deck`).slice(0, 500);
 
   const subtitle = (
     (typeof rawMetaAny.subtitle === "string" && rawMetaAny.subtitle.trim()) ||
     (typeof rawAny.subtitle === "string" && rawAny.subtitle.trim()) ||
     "Key strategic takeaways, quantitative benchmarks, and narrative overview."
-  ).slice(0, 200);
+  ).slice(0, 2000);
 
   const category =
     typeof rawMetaAny.category === "string" && rawMetaAny.category.trim()
-      ? rawMetaAny.category.trim().slice(0, 35)
+      ? rawMetaAny.category.trim().slice(0, 100)
       : undefined;
 
   const readTime =
     typeof rawMetaAny.readTime === "string" && rawMetaAny.readTime.trim()
-      ? rawMetaAny.readTime.trim().slice(0, 35)
+      ? rawMetaAny.readTime.trim().slice(0, 100)
       : undefined;
 
   const rawDate =
@@ -301,7 +301,7 @@ export function normalizeExtractionDeck(
     : [];
   const sourceCitations = rawCitations
     .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
-    .map((c) => c.trim().slice(0, 100))
+    .map((c) => c.trim().slice(0, 500))
     .slice(0, 4);
 
   // 2. Executive Narratives
@@ -317,8 +317,8 @@ export function normalizeExtractionDeck(
     : [];
   const coverHighlights = rawHighlights
     .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
-    .map((h) => h.trim().slice(0, 100))
-    .slice(0, 3);
+    .map((h) => h.trim().slice(0, 500))
+    .slice(0, 20);
 
   const kpiNarrative =
     (typeof rawAny.kpiNarrative === "string" && rawAny.kpiNarrative.trim()) ||
@@ -674,5 +674,6 @@ export function normalizeExtractionDeck(
     brandKitId: typeof raw.brandKitId === "string" ? raw.brandKitId : undefined,
     brandLogoUrl: typeof raw.brandLogoUrl === "string" ? raw.brandLogoUrl : undefined,
     watermark: raw.watermark ?? true,
+    slideOrder: Array.isArray(raw.slideOrder) ? raw.slideOrder : undefined,
   };
 }

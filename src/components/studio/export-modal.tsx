@@ -290,7 +290,7 @@ export function ExportModal({
           url = data.shareUrl;
           setShareUrl(data.shareUrl);
         } else {
-          throw new Error(data.error || "Failed to persist share link for embed.");
+          throw new Error(data.details ? `Invalid Deck AST: ${data.details}` : data.error || "Failed to persist share link for embed.");
         }
       } catch (e) {
         alert(e instanceof Error ? e.message : "Failed to generate embed link");
@@ -336,7 +336,7 @@ export function ExportModal({
         setHasCopiedShareUrl(true);
         setTimeout(() => setHasCopiedShareUrl(false), 2500);
       } else {
-        throw new Error(data.error || "Failed to generate share link.");
+        throw new Error(data.details ? `Invalid Deck AST: ${data.details}` : data.error || "Failed to generate share link.");
       }
     } catch (err) {
       alert(err instanceof Error ? err.message : "Sharing failed");
@@ -365,7 +365,7 @@ export function ExportModal({
           url = data.shareUrl;
           setShareUrl(data.shareUrl);
         } else {
-          throw new Error(data.error || "Failed to generate share link.");
+          throw new Error(data.details ? `Invalid Deck AST: ${data.details}` : data.error || "Failed to generate share link.");
         }
       } catch (err) {
         alert(err instanceof Error ? err.message : "Sharing failed");

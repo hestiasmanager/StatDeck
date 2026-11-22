@@ -1,14 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { extractCleanArticleFromUrl, UrlFetchError } from "@/lib/parsers/url-readability";
+import {
+  extractCleanArticleFromUrl,
+  UrlInvalidError,
+  UrlDomainUnreachableError,
+  UrlBotWallError,
+  UrlNotFoundError,
+  UrlFetchError,
+  isDnsOrUnreachableError,
+} from "@/lib/parsers/url-readability";
 import { checkRateLimit } from "@/lib/cache/rate-limit";
-import { z } from "zod";
 
-const BLOCKED_ERROR_MESSAGE =
-  "This website blocks automated reading. Please copy and paste the article text into the Notes tab instead.";
-
-const RequestSchema = z.object({
-  url: z.string().url("A valid URL is required (e.g. https://example.com/article)"),
-});
+const BOT_WALL_ERROR_MESSAGE =
+  "This website blocks automated reading (403/429 anti-bot protection). Please copy and paste the article text into the Notes tab instead.";
 
 export async function POST(req: NextRequest) {
   try {
@@ -25,16 +28,42 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
-    const parse = RequestSchema.safeParse(body);
-    if (!parse.success) {
+    const body = await req.json().catch(() => ({}));
+    const rawUrl = typeof body?.url === "string" ? body.url.trim() : "";
+
+    if (!rawUrl) {
       return NextResponse.json(
-        { error: parse.error.issues[0]?.message || "Invalid URL" },
+        { error: "Invalid URL format: A URL is required (e.g. https://example.com/article)." },
         { status: 400 }
       );
     }
 
-    const article = await extractCleanArticleFromUrl(parse.data.url);
+    // Server-side URL syntax validation first
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid URL format: Please enter a well-formed URL (e.g. https://example.com/article)." },
+        { status: 400 }
+      );
+    }
+
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      return NextResponse.json(
+        { error: "Invalid URL format: Only http:// and https:// protocols are supported." },
+        { status: 400 }
+      );
+    }
+
+    if (!parsedUrl.hostname || !parsedUrl.hostname.includes(".")) {
+      return NextResponse.json(
+        { error: "Invalid URL format: The domain name is missing or incomplete." },
+        { status: 400 }
+      );
+    }
+
+    const article = await extractCleanArticleFromUrl(parsedUrl.toString());
 
     // Check if extracted text is under 600 characters and matches anti-bot/blocking patterns
     const rawText = (article.textContent || "").trim();
@@ -47,11 +76,14 @@ export async function POST(req: NextRequest) {
       lowerText.includes("403 forbidden") ||
       lowerText.includes("just a moment...") ||
       lowerText.includes("just a moment") ||
-      lowerText.includes("enable javascript and cookies");
+      lowerText.includes("enable javascript and cookies") ||
+      lowerText.includes("attention required! | cloudflare") ||
+      lowerText.includes("verify you are human") ||
+      lowerText.includes("turnstile");
 
     if (isUnder600Chars && matchesBlockedKeyword) {
       return NextResponse.json(
-        { error: BLOCKED_ERROR_MESSAGE },
+        { error: BOT_WALL_ERROR_MESSAGE },
         { status: 422 }
       );
     }
@@ -82,19 +114,47 @@ export async function POST(req: NextRequest) {
   } catch (err: unknown) {
     console.error("URL extraction error:", err);
 
-    // If the fetched response (or Jina fallback) has HTTP status >= 400
-    const isHttp4xxOr5xx =
-      (err instanceof UrlFetchError && err.status >= 400) ||
+    if (err instanceof UrlInvalidError) {
+      return NextResponse.json(
+        { error: err.message },
+        { status: 400 }
+      );
+    }
+
+    if (err instanceof UrlDomainUnreachableError || isDnsOrUnreachableError(err)) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : "Domain unreachable / DNS error: The target domain could not be resolved or reached." },
+        { status: 502 }
+      );
+    }
+
+    if (err instanceof UrlBotWallError) {
+      return NextResponse.json(
+        { error: err.message },
+        { status: 422 }
+      );
+    }
+
+    if (err instanceof UrlNotFoundError) {
+      return NextResponse.json(
+        { error: err.message },
+        { status: 404 }
+      );
+    }
+
+    const isHttp403Or429 =
+      (err instanceof UrlFetchError && (err.status === 403 || err.status === 429 || err.status === 401)) ||
       (typeof err === "object" &&
         err !== null &&
         "status" in err &&
-        typeof (err as { status: unknown }).status === "number" &&
-        (err as { status: number }).status >= 400) ||
-      (err instanceof Error && /HTTP\s+([45]\d\d)/i.test(err.message));
+        ((err as { status: unknown }).status === 403 ||
+          (err as { status: unknown }).status === 429 ||
+          (err as { status: unknown }).status === 401)) ||
+      (err instanceof Error && /HTTP\s+(401|403|429)/i.test(err.message));
 
-    if (isHttp4xxOr5xx) {
+    if (isHttp403Or429) {
       return NextResponse.json(
-        { error: BLOCKED_ERROR_MESSAGE },
+        { error: BOT_WALL_ERROR_MESSAGE },
         { status: 422 }
       );
     }

@@ -205,6 +205,22 @@ Q4-2024,225000,25%,96%,9100`;
       targetUrl = `https://${targetUrl}`;
     }
 
+    // Client-side URL syntax validation first
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        setErrorMessage("Invalid URL format: Only http:// and https:// URLs are supported.");
+        return;
+      }
+      if (!parsed.hostname || !parsed.hostname.includes(".")) {
+        setErrorMessage("Invalid URL format: Please enter a valid web domain (e.g. https://example.com/article).");
+        return;
+      }
+    } catch {
+      setErrorMessage("Invalid URL format: Please check the URL syntax and try again.");
+      return;
+    }
+
     setIsLoading(true);
     setErrorMessage(null);
     setStatusMessage("Reading and parsing page content...");

@@ -10,6 +10,39 @@ export interface CleanArticleResult {
   siteName?: string;
 }
 
+export class UrlInvalidError extends Error {
+  constructor(message: string = "Invalid URL format. Please provide a well-formed HTTP or HTTPS URL.") {
+    super(message);
+    this.name = "UrlInvalidError";
+  }
+}
+
+export class UrlDomainUnreachableError extends Error {
+  constructor(message: string = "Domain unreachable / DNS error: Could not resolve or reach host domain.") {
+    super(message);
+    this.name = "UrlDomainUnreachableError";
+  }
+}
+
+export class UrlBotWallError extends Error {
+  status: number;
+  constructor(
+    message: string = "This website blocks automated reading (403/429 anti-bot protection). Please copy and paste the article text into the Notes tab instead.",
+    status: number = 403
+  ) {
+    super(message);
+    this.name = "UrlBotWallError";
+    this.status = status;
+  }
+}
+
+export class UrlNotFoundError extends Error {
+  constructor(message: string = "Page not found (HTTP 404): The requested URL does not exist.") {
+    super(message);
+    this.name = "UrlNotFoundError";
+  }
+}
+
 export class UrlFetchError extends Error {
   status: number;
   constructor(message: string, status: number) {
@@ -19,20 +52,66 @@ export class UrlFetchError extends Error {
   }
 }
 
+export function isDnsOrUnreachableError(err: unknown): boolean {
+  if (!err) return false;
+  const errObj = err as any;
+  const msg = String(errObj.message || "").toLowerCase();
+  const code = String(errObj.code || errObj.cause?.code || "");
+  const syscall = String(errObj.syscall || errObj.cause?.syscall || "");
+
+  return (
+    code === "ENOTFOUND" ||
+    code === "EAI_AGAIN" ||
+    code === "ECONNREFUSED" ||
+    code === "ECONNRESET" ||
+    code === "EHOSTUNREACH" ||
+    code === "ENETUNREACH" ||
+    syscall === "getaddrinfo" ||
+    msg.includes("enotfound") ||
+    msg.includes("getaddrinfo") ||
+    msg.includes("failed to resolve") ||
+    msg.includes("econnrefused") ||
+    msg.includes("econnreset") ||
+    msg.includes("name or service not known") ||
+    msg.includes("could not resolve host")
+  );
+}
+
 /**
  * Fallback reader using r.jina.ai when Cloudflare, 403 Forbidden,
  * or 401 Unauthorized blocks direct server-side article fetching.
  */
 async function fetchJinaFallback(url: string, parsedUrl: URL): Promise<CleanArticleResult> {
   const jinaUrl = `https://r.jina.ai/${encodeURIComponent(url)}`;
-  const jinaRes = await fetch(jinaUrl, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 (StatDeck Fallback Reader)",
-      Accept: "text/plain,text/markdown,*/*",
-    },
-    signal: AbortSignal.timeout(15000),
-  });
+  let jinaRes: Response;
+  try {
+    jinaRes = await fetch(jinaUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36 (StatDeck Fallback Reader)",
+        Accept: "text/plain,text/markdown,*/*",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+  } catch (jinaNetworkErr) {
+    if (isDnsOrUnreachableError(jinaNetworkErr)) {
+      throw new UrlDomainUnreachableError(
+        `Domain unreachable / DNS error: Could not reach domain ${parsedUrl.hostname}.`
+      );
+    }
+    throw jinaNetworkErr;
+  }
+
+  if (jinaRes.status === 403 || jinaRes.status === 401 || jinaRes.status === 429) {
+    throw new UrlBotWallError(
+      `This website blocks automated reading (${jinaRes.status} anti-bot protection). Please copy and paste the article text into the Notes tab instead.`,
+      jinaRes.status
+    );
+  }
+
+  if (jinaRes.status === 404) {
+    throw new UrlNotFoundError(`Page not found (HTTP 404) at ${parsedUrl.hostname}.`);
+  }
 
   if (!jinaRes.ok) {
     throw new UrlFetchError(
@@ -88,9 +167,19 @@ async function fetchJinaFallback(url: string, parsedUrl: URL): Promise<CleanArti
  * Automatically falls back to r.jina.ai on HTTP 403/401/429 blocks.
  */
 export async function extractCleanArticleFromUrl(url: string): Promise<CleanArticleResult> {
-  const parsedUrl = new URL(url);
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new UrlInvalidError("Invalid URL format. Please provide a well-formed URL (e.g. https://example.com/article).");
+  }
+
   if (!["http:", "https:"].includes(parsedUrl.protocol)) {
-    throw new Error("Invalid URL protocol. Only HTTP and HTTPS are supported.");
+    throw new UrlInvalidError("Invalid URL format. Only HTTP and HTTPS protocols are supported.");
+  }
+
+  if (!parsedUrl.hostname || !parsedUrl.hostname.includes(".")) {
+    throw new UrlInvalidError("Invalid URL format. The domain name is missing or incomplete.");
   }
 
   let response: Response;
@@ -110,8 +199,18 @@ export async function extractCleanArticleFromUrl(url: string): Promise<CleanArti
       signal: AbortSignal.timeout(12000),
     });
   } catch (fetchErr) {
+    if (isDnsOrUnreachableError(fetchErr)) {
+      throw new UrlDomainUnreachableError(
+        `Domain unreachable / DNS error: Could not resolve or reach ${parsedUrl.hostname}. Please verify the domain name.`
+      );
+    }
     console.warn("Direct fetch error, falling back to r.jina.ai:", fetchErr);
     return fetchJinaFallback(url, parsedUrl);
+  }
+
+  // 404 Not Found
+  if (response.status === 404) {
+    throw new UrlNotFoundError(`Page not found (HTTP 404) at ${parsedUrl.hostname}.`);
   }
 
   // If Cloudflare or anti-bot blocks with 401, 403, or 429, fall back to r.jina.ai
@@ -120,11 +219,16 @@ export async function extractCleanArticleFromUrl(url: string): Promise<CleanArti
     try {
       return await fetchJinaFallback(url, parsedUrl);
     } catch (jinaErr) {
-      if (jinaErr instanceof UrlFetchError && jinaErr.status >= 400) {
+      if (isDnsOrUnreachableError(jinaErr)) {
+        throw new UrlDomainUnreachableError(
+          `Domain unreachable / DNS error: Could not resolve host ${parsedUrl.hostname}.`
+        );
+      }
+      if (jinaErr instanceof UrlBotWallError) {
         throw jinaErr;
       }
-      throw new UrlFetchError(
-        `Direct fetch returned HTTP ${response.status} and fallback failed`,
+      throw new UrlBotWallError(
+        `This website blocks automated reading (${response.status} anti-bot protection). Please copy and paste the article text into the Notes tab instead.`,
         response.status
       );
     }
@@ -134,8 +238,16 @@ export async function extractCleanArticleFromUrl(url: string): Promise<CleanArti
     try {
       return await fetchJinaFallback(url, parsedUrl);
     } catch (jinaErr) {
-      if (jinaErr instanceof UrlFetchError && jinaErr.status >= 400) {
+      if (isDnsOrUnreachableError(jinaErr)) {
+        throw new UrlDomainUnreachableError(
+          `Domain unreachable / DNS error: Could not resolve host ${parsedUrl.hostname}.`
+        );
+      }
+      if (jinaErr instanceof UrlBotWallError) {
         throw jinaErr;
+      }
+      if (response.status === 404) {
+        throw new UrlNotFoundError(`Page not found (HTTP 404) at ${parsedUrl.hostname}.`);
       }
       throw new UrlFetchError(
         `Failed to fetch page: HTTP ${response.status} ${response.statusText}`,

@@ -215,6 +215,78 @@ export function testDeckSchemaValidation() {
   }
   console.log("[PASS] Explicit cells 1-to-1 mapping without column shift verified.");
 
+  // Test edge cases: 130+ char title, negative numbers in chart, 15 rows, duplicated slides with slideOrder
+  const stressDeck = {
+    id: "proj-stress-test-12345", // non-UUID id
+    meta: {
+      title: "Quarterly Comprehensive Strategic Performance Review & Financial Retrospective Across Enterprise Geographic Divisions and Global Business Units (130+ chars)",
+      subtitle: "Detailed retrospective highlighting margin pressures, EBITDA leverage, and supply chain contraction across fiscal year operating cycles.",
+      category: "Enterprise Financial Operations",
+      sourceCitations: ["SEC Form 10-K Filings", "Internal Financial Ledger Q4", "Audited Financial Statements"],
+    },
+    kpis: [
+      { id: "kpi-1", label: "Gross Annual Recurring Revenue Velocity", value: "$48.2M", delta: "+24.5% YoY", deltaType: "positive" as const },
+      { id: "kpi-2", label: "Net Operating Margin Loss", value: "-$12.4M", delta: "-8.2%", deltaType: "negative" as const },
+      { id: "kpi-3", label: "Net Revenue Retention", value: "114%", delta: "+2%", deltaType: "positive" as const },
+      { id: "kpi-4", label: "Customer Acquisition Cost Ratio", value: "3.2x", delta: "Optimal", deltaType: "neutral" as const },
+      { id: "kpi-5", label: "Duplicated 5th KPI metric", value: "$8.1M", delta: "+1.2%", deltaType: "positive" as const },
+    ],
+    charts: [
+      {
+        id: "chart-1",
+        type: "bar" as const,
+        title: "Net Segment Profitability with Negative Operating Margins and Expanded 15-Row Series",
+        unit: "$K",
+        data: [
+          { label: "Segment Alpha", value: 120000 },
+          { label: "Segment Beta", value: -45000 }, // Negative value
+          { label: "Segment Gamma", value: -100 },   // Negative value
+          { label: "Segment Delta", value: 85000 },
+          { label: "Segment Epsilon", value: 42000 },
+          { label: "Segment Zeta", value: -18000 },
+          { label: "Segment Eta", value: 31000 },
+          { label: "Segment Theta", value: 95000 },
+          { label: "Segment Iota", value: -64000 },
+          { label: "Segment Kappa", value: 11000 },
+          { label: "Segment Lambda", value: 73000 },
+          { label: "Segment Mu", value: 54000 },
+          { label: "Segment Nu", value: -22000 }, // 13th row (> 12)
+          { label: "Segment Xi", value: 68000 },  // 14th row
+          { label: "Segment Omicron", value: 89000 }, // 15th row
+        ],
+        chartInsight: "Operating margins demonstrated sharp negative variance in Beta (-$45K) and Iota (-$64K).",
+      },
+      // 7 charts (> 6)
+      { id: "chart-2", type: "horizontal_bar" as const, title: "Chart 2", data: [{ label: "A", value: 10 }, { label: "B", value: 20 }] },
+      { id: "chart-3", type: "donut" as const, title: "Chart 3", data: [{ label: "A", value: 30 }, { label: "B", value: 70 }] },
+      { id: "chart-4", type: "line" as const, title: "Chart 4", data: [{ label: "A", value: 15 }, { label: "B", value: 25 }] },
+      { id: "chart-5", type: "area" as const, title: "Chart 5", data: [{ label: "A", value: 40 }, { label: "B", value: 60 }] },
+      { id: "chart-6", type: "bar" as const, title: "Chart 6", data: [{ label: "A", value: 5 }, { label: "B", value: 95 }] },
+      { id: "chart-7", type: "bar" as const, title: "Chart 7", data: [{ label: "A", value: 50 }, { label: "B", value: 50 }] },
+    ],
+    blocks: [
+      {
+        id: "block-1",
+        type: "key_takeaways" as const,
+        title: "Single Bullet Core Metrics Summary from Filmstrip Duplicate",
+        bullets: [
+          {
+            headline: "Single KPI Duplicated Takeaway Headline Exceeding Fifty Characters Easily",
+            detail: "Metric details and observations.",
+          },
+        ],
+      },
+    ],
+    slideOrder: ["cover", "kpis", "chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "block-1", "outro"],
+  };
+
+  const stressResult = DeckSchema.safeParse(stressDeck);
+  if (!stressResult.success) {
+    const issues = stressResult.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`Stress testing deck unexpectedly failed validation: ${issues}`);
+  }
+  console.log("[PASS] Stress deck with 130+ char title, negative values, 15 rows, 7 charts, 5 KPIs, 1-bullet takeaways, and slideOrder validated successfully.");
+
   console.log("All DeckSchema tests passed!");
 }
 

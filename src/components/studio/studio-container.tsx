@@ -490,6 +490,8 @@ export function StudioContainer({ initialAst }: StudioContainerProps) {
   const infographicRef = useRef<HTMLDivElement>(null);
 
   const currentAst = state.present;
+  const currentAstRef = useRef(currentAst);
+  currentAstRef.current = currentAst;
   const theme = getThemeTokens(currentAst.templateId);
 
   // Total slides count
@@ -657,33 +659,35 @@ export function StudioContainer({ initialAst }: StudioContainerProps) {
   };
 
   const handleRewriteSlide = async (action: "shorten" | "detail" | "executive") => {
-    if (!slideTarget) return;
+    const liveAst = currentAstRef.current;
+    const target = getSlideTarget(liveAst, currentSlideIndex);
+    if (!target) return;
     setIsRewritingSlide(true);
 
     try {
       let contentToRewrite: Record<string, unknown> = {};
 
-      if (slideTarget.type === "cover") {
+      if (target.type === "cover") {
         contentToRewrite = {
-          title: currentAst.meta.title,
-          subtitle: currentAst.meta.subtitle,
-          executiveSummary: currentAst.executiveSummary,
-          coverHighlights: currentAst.coverHighlights,
+          title: liveAst.meta.title,
+          subtitle: liveAst.meta.subtitle,
+          executiveSummary: liveAst.executiveSummary,
+          coverHighlights: liveAst.coverHighlights,
         };
-      } else if (slideTarget.type === "kpi") {
+      } else if (target.type === "kpi") {
         contentToRewrite = {
-          kpiNarrative: currentAst.kpiNarrative,
-          kpis: currentAst.kpis,
+          kpiNarrative: liveAst.kpiNarrative,
+          kpis: liveAst.kpis,
         };
-      } else if (slideTarget.type === "chart") {
-        const chart = currentAst.charts[slideTarget.chartIndex];
+      } else if (target.type === "chart") {
+        const chart = liveAst.charts[target.chartIndex];
         contentToRewrite = {
-          title: chart.title,
-          chartInsight: chart.chartInsight || currentAst.chartInsight,
+          ...chart,
+          chartInsight: chart.chartInsight || liveAst.chartInsight,
         };
-      } else if (slideTarget.type === "block") {
+      } else if (target.type === "block") {
         contentToRewrite = {
-          ...currentAst.blocks[slideTarget.blockIndex],
+          ...liveAst.blocks[target.blockIndex],
         };
       }
 
@@ -691,7 +695,7 @@ export function StudioContainer({ initialAst }: StudioContainerProps) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          slideType: slideTarget.type,
+          slideType: target.type,
           action,
           content: contentToRewrite,
         }),
@@ -700,15 +704,15 @@ export function StudioContainer({ initialAst }: StudioContainerProps) {
       const data = await res.json();
       if (data.success && data.rewritten) {
         const rw = data.rewritten;
-        if (slideTarget.type === "cover") {
+        if (target.type === "cover") {
           if (rw.title) dispatch({ type: "UPDATE_TEXT", payload: { path: "meta.title", value: rw.title } });
           if (rw.subtitle) dispatch({ type: "UPDATE_TEXT", payload: { path: "meta.subtitle", value: rw.subtitle } });
           if (rw.executiveSummary) dispatch({ type: "UPDATE_TEXT", payload: { path: "executiveSummary", value: rw.executiveSummary } });
-        } else if (slideTarget.type === "kpi") {
+        } else if (target.type === "kpi") {
           if (rw.kpiNarrative) dispatch({ type: "UPDATE_TEXT", payload: { path: "kpiNarrative", value: rw.kpiNarrative } });
-        } else if (slideTarget.type === "chart") {
-          if (rw.title) dispatch({ type: "UPDATE_TEXT", payload: { path: `charts.${slideTarget.chartIndex}.title`, value: rw.title } });
-          if (rw.chartInsight) dispatch({ type: "UPDATE_TEXT", payload: { path: `charts.${slideTarget.chartIndex}.chartInsight`, value: rw.chartInsight } });
+        } else if (target.type === "chart") {
+          if (rw.title) dispatch({ type: "UPDATE_TEXT", payload: { path: `charts.${target.chartIndex}.title`, value: rw.title } });
+          if (rw.chartInsight) dispatch({ type: "UPDATE_TEXT", payload: { path: `charts.${target.chartIndex}.chartInsight`, value: rw.chartInsight } });
         }
       }
     } catch (e) {

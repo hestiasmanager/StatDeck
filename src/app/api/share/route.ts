@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
-import { DeckSchema } from "@/lib/schemas/deck-schema";
+import { DeckSchema, normalizeExtractionDeck, type DeckAST } from "@/lib/schemas/deck-schema";
 import { saveSharedDeck, getSharedDeck, SharedDeckRecord } from "@/lib/share/share-store";
 
 export type { SharedDeckRecord };
@@ -18,22 +18,50 @@ export async function POST(req: NextRequest) {
     }
 
     // Validate AST schema
+    let resolvedAst: DeckAST;
     const parseResult = DeckSchema.safeParse(ast);
     if (!parseResult.success) {
-      return NextResponse.json(
-        { error: "Invalid Deck AST.", issues: parseResult.error.format() },
-        { status: 422 }
-      );
+      const issueDetails = parseResult.error.issues
+        .map((issue) => `${issue.path.join(".") || "root"}: ${issue.message}`)
+        .join("; ");
+      console.error("[/api/share] Invalid Deck AST:", issueDetails, parseResult.error.format());
+
+      // Attempt resilient fallback normalization
+      let fallbackData: DeckAST | null = null;
+      try {
+        const normalized = normalizeExtractionDeck(ast, format, templateId);
+        const secondParse = DeckSchema.safeParse(normalized);
+        if (secondParse.success) {
+          fallbackData = secondParse.data;
+        }
+      } catch (normErr) {
+        console.warn("[/api/share] Normalization fallback attempt failed:", normErr);
+      }
+
+      if (!fallbackData) {
+        return NextResponse.json(
+          {
+            error: `Invalid Deck AST: ${issueDetails}`,
+            details: issueDetails,
+            issues: parseResult.error.format(),
+          },
+          { status: 422 }
+        );
+      }
+
+      resolvedAst = fallbackData;
+    } else {
+      resolvedAst = parseResult.data;
     }
 
     // Generate unique 10-char token
     const token = crypto.randomBytes(6).toString("base64url").slice(0, 10);
-    const resolvedTemplateId = templateId || parseResult.data.templateId || "editorial-slate";
+    const resolvedTemplateId = templateId || resolvedAst.templateId || "editorial-slate";
 
     const record: SharedDeckRecord = {
       id: token,
-      ast: parseResult.data,
-      format: format || parseResult.data.format || "carousel",
+      ast: resolvedAst,
+      format: format || resolvedAst.format || "carousel",
       templateId: resolvedTemplateId,
       createdAt: Date.now(),
     };
